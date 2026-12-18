@@ -15,6 +15,25 @@ The goal is to be able to develop 3DS homebrew games using the Godot Engine.
 
 See [ROADMAP.md](ROADMAP.md) for the development plan.
 
+## Quick Start (Windows)
+
+Three scripts in `tools\3ds\` handle onboarding, building, and testing:
+
+```bat
+tools\3ds\setup.bat    :: one-time: detects devkitPro, installs scons/devkitARM/3DS libs, verifies 3dsxtool & picasso
+tools\3ds\build.bat    :: builds bin\godot.3ds.template_release.arm32.elf.3dsx (live output, tee'd to build_3ds.log)
+tools\3ds\run.bat      :: boots the .3dsx in an emulator (Azahar preferred)
+```
+
+`setup.bat /check` runs verification only, without installing anything. To pin
+custom paths (non-default devkitPro location, a specific emulator binary), copy
+`tools\3ds\env.example.bat` to `tools\3ds\env.local.bat` — it is gitignored and
+automatically loaded by all three scripts.
+
+The repo is **emulator-agnostic**: [Azahar](https://azahar-emu.org) is the
+preferred default, but Lime3DS and Citra are auto-detected as fallbacks, and
+real hardware works via SD card (`SD:\3ds\`) or Wi-Fi streaming with `3dslink`.
+
 ## How does this work
 
 The Godot runtime gets bundled in a `.3dsx` alongside a romfs filesystem (source in `platform/3ds/romfs`).

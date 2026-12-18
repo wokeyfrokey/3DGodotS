@@ -381,3 +381,29 @@ $RECYCLE.BIN/
 *.generated.props
 
 a.out
+###############################
+### 3DGodotS: 3DS & scripts ###
+###############################
+
+# 3DS build artifacts (romfs/Game.pck and godot.smdh stay tracked via negations)
+*.elf
+*.3dsx
+*.cia
+*.pck
+!platform/3ds/romfs/Game.pck
+!misc/dist/ios_xcode/data.pck
+*.smdh
+!platform/3ds/godot.smdh
+
+# Build logs & temp
+build_*.txt
+.sconsign*
+
+# IDE / agent metadata
+.serena/
+
+# Local emulator / user overrides (copy tools/3ds/env.example.bat to env.local.bat)
+tools/3ds/env.local.bat
+scripts/local.env
+*.local.bat
+emu_config.local.*

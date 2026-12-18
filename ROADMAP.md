@@ -34,3 +34,5 @@ Goal: sound and developer ergonomics within hardware budget.
 - [ ] Replace the `Dummy` audio driver with a real `ndsp` implementation
 - [ ] Add an on-device debug overlay (RAM usage / FPS)
 - [ ] Keep memory lean — the whole engine + game must fit the 128 MB RAM budget
+- [ ] Fix known memory-reporting bug: boot console shows `Used -3972mb of ram out of 96mb`
+      (signed 32-bit overflow + wrong total; observed in Phase 0 Azahar boot)
