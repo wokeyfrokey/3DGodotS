@@ -75,8 +75,10 @@ void OS_3DS::run() {
     while (!Main::iteration())
     {
         DisplayServer::get_singleton()->process_events();
-        gspWaitForVBlank();
-        gfxSwapBuffers();
+        // VBlank wait + framebuffer swap now happen inside the citro2d frame
+        // cycle (C3D_FrameBegin(C3D_FRAME_SYNCDRAW) / C3D_FrameEnd(0)) driven
+        // by RenderingServerDefault::draw. Calling gfxSwapBuffers here as well
+        // would double-swap and halve the frame rate.
         hidScanInput();
         u32 kDown = hidKeysDown();
         if (kDown & KEY_START)
