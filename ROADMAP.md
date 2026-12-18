@@ -1,0 +1,36 @@
+# 3DGodotS Roadmap
+
+Development milestones for getting Godot 4.3 rendering on Nintendo 3DS hardware.
+
+## Phase 0 — Baseline ✅ / 🚧
+
+Goal: prove the toolchain and stock port build/launch pipeline.
+
+- [ ] Confirm toolchain: `3dsxtool` and `picasso` reachable in `PATH`, `DEVKITPRO` set
+- [ ] Compile the unmodified port to a `.3dsx`
+- [ ] Boot headlessly in the Azahar emulator (GDScript runs, no rendering)
+
+## Phase 1 — Minimal 2D Output
+
+Goal: get the first pixels on screen from GDScript.
+
+- [ ] Wire a thin `citro2d` canvas hook implementing `RendererCanvasRender`
+- [ ] Draw a single GDScript-controlled textured quad on `GFX_TOP` (400×240)
+
+## Phase 2 — Dual-Screen & Input
+
+Goal: the full 3DS screen/input surface exposed to Godot.
+
+- [ ] Route both screens: `GFX_TOP` (400×240) and `GFX_BOTTOM` (320×240)
+- [ ] Map Circle Pad, C-Stick, face/shoulder buttons, and the touchscreen
+- [ ] Expose a custom `N3DS` GDScript singleton for hardware internals:
+      battery level, free RAM, 3D slider, lid/sleep state, gyroscope/accelerometer,
+      Wi-Fi/sockets
+
+## Phase 3 — Audio & Tooling
+
+Goal: sound and developer ergonomics within hardware budget.
+
+- [ ] Replace the `Dummy` audio driver with a real `ndsp` implementation
+- [ ] Add an on-device debug overlay (RAM usage / FPS)
+- [ ] Keep memory lean — the whole engine + game must fit the 128 MB RAM budget

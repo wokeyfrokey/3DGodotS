@@ -1,41 +1,64 @@
-# Godot Engine 4 for 3DS
+# 3DGodotS — Godot Engine 4 for Nintendo 3DS
 
 ## What is it?
 
-This repository contains an unfinished port of the Godot 4 game engine for the Nintendo 3DS.
+**3DGodotS** is an active continuation of [SeleDreams/godot-4-3ds](https://github.com/SeleDreams/godot-4-3ds),
+locked to the Godot **4.3**-era branch, targeting the fixed hardware of the Nintendo 3DS family.
 
-The goal is to be able to develop 3DS games using the Godot Engine.
+The goal is to be able to develop 3DS homebrew games using the Godot Engine.
 
-The renderer is not yet functional, however, the engine does start and run gdscript code headless.
+### Current status
+
+- ✅ Compiles to a `.3dsx` and boots; GDScript runs headlessly.
+- 🚧 **Renderer is not yet functional** — this is the primary work in progress.
+- 🔇 Audio is stubbed via the `Dummy` driver (`ndsp` is not yet implemented).
+
+See [ROADMAP.md](ROADMAP.md) for the development plan.
 
 ## How does this work
 
-The godot runtime gets bundled in a 3DSX with the content romfs directory present in platform/3ds/romfs.
+The Godot runtime gets bundled in a `.3dsx` alongside a romfs filesystem (source in `platform/3ds/romfs`).
 
-Godot, when starting uses the arguments `--main-pack romfs:/Game.pck --display-driver 3ds --audio-driver Dummy`
+On startup, Godot is launched with:
 
-As such, if you want to change the project loaded by godot on startup, you will need to change the Game.pck that is bundled in the romfs directory.
+```
+--main-pack romfs:/Game.pck --display-driver 3ds --audio-driver Dummy
+```
+
+`platform/3ds/romfs/Game.pck` holds the bundled project. If you want to change the project
+loaded by Godot on startup, you will need to replace the `Game.pck` bundled in the romfs directory.
 
 ## Is this legal?
 
-Only open source SDKs are used for the development of this port.
-
-No Nintendo SDKs are used in any part of it, as such there are no legal issues with it.
+Only open-source homebrew SDKs are used (`devkitPro` / `libctru`).
+No proprietary Nintendo SDKs are used in any part of this port, so there are no legal issues with it.
 
 ## Building
 
-In order to build it, you will need to have Scons as well as Devkitpro's SDKs installed with the DevkitARM toolchain and libctru.
+### Prerequisites
 
-You will also need to have the following portlibs installed : 3ds-freetype, 3ds-bzip2, 3ds-libpng and 3ds-zlib.
+- Python and SCons
+- devkitPro with the `devkitARM` toolchain and `libctru`
+- The following 3DS portlibs: `3ds-freetype`, `3ds-bzip2`, `3ds-libpng`, `3ds-zlib`
 
-Devkitpro's install instructions are available at : https://devkitpro.org/wiki/Getting_Started
+devkitPro install instructions are available at: https://devkitpro.org/wiki/Getting_Started
 
-Ensure that devkitpro/tools/bin is in your environment PATH so that 3dsxtool and picasso can be called by the build system (I do plan to make it instead rely on the devkitpro path defined to make it easier in the long run).
+Ensure `devkitpro/tools/bin` is in your `PATH` so the build system can call `3dsxtool` and
+`picasso`. You can check this by typing `3dsxtool` in the command line — if it isn't found,
+add the path to your `PATH` environment variable.
 
-You can check if it is the case by typing `3dsxtool` in the command line, if you get an error that says it isn't found, you'll need to add the path to your PATH environment variable.
+### Build command
 
-Once you have everything, you should be able to build godot 3DS using
-`scons platform=3ds target=template_release devkitpro=/path/to/devkitpro`
+```
+scons platform=3ds target=template_release devkitpro=/path/to/devkitpro
+```
+
+## Credits
+
+- [SeleDreams/godot-4-3ds](https://github.com/SeleDreams/godot-4-3ds) — the original port this project continues
+- [Godot Engine](https://godotengine.org) (MIT license)
+
+---
 
 # Godot Engine
 
