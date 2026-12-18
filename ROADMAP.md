@@ -6,8 +6,8 @@ Development milestones for getting Godot 4.3 rendering on Nintendo 3DS hardware.
 
 Goal: prove the toolchain and stock port build/launch pipeline.
 
-- [ ] Confirm toolchain: `3dsxtool` and `picasso` reachable in `PATH`, `DEVKITPRO` set
-- [ ] Compile the unmodified port to a `.3dsx`
+- [x] Confirm toolchain: `3dsxtool` and `picasso` reachable in `PATH`, `DEVKITPRO` set
+- [x] Compile the unmodified port to a `.3dsx` (devkitARM r68 / GCC 16.1, clean build in ~20 min)
 - [ ] Boot headlessly in the Azahar emulator (GDScript runs, no rendering)
 
 ## Phase 1 — Minimal 2D Output
