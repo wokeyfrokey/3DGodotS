@@ -75,13 +75,23 @@ def calibrate(img):
     lime = [y for (y, c) in col if is_lime(c)]
     if lime:
         status_top, status_bot = lime[0], lime[-1]
-        # black chrome begins within a few rows below the bar
-        chrome = None
-        for y in range(status_bot + 1, min(status_bot + 12, H)):
-            if classify(px[xc, y]) == 'K': chrome = y; break
-        if chrome is None:
-            sys.exit('CALIB FAIL: bottom chrome row not found below status bar')
-        sy = (chrome - status_top) / 10.0     # y230 -> status_top, y240 -> chrome
+        # bottom landmark: the red sliver (game y238..240) directly under the
+        # status bar; its last red row = game y240. Window chrome/gap position
+        # varies between boots (console screen may adjoin) - do NOT use it.
+        sliver_end = None
+        y = status_bot + 1
+        reds = 0
+        while y < min(status_bot + 9, H):
+            if classify(px[xc, y]) == 'R':
+                reds += 1; sliver_end = y
+            elif reds:
+                break
+            y += 1
+        if sliver_end is None or reds < 1:
+            # fallback: bar height only (8 game rows)
+            sy = (status_bot + 1 - status_top) / 8.0
+        else:
+            sy = (sliver_end + 1 - status_top) / 10.0   # y230..y240 span
         oy = status_top - 230 * sy
         status = 'churning(lime)'
     else:
@@ -134,6 +144,22 @@ def step_d_regress(c):
     ok &= check('C churn marker quad on screen', rw.count('R') > 5 and rw.count('G') > 5)
     return ok
 
+def step_e1(c):
+    ok = True
+    # Clip test: cyan clipper (150,140,90x50) w/ child bleed (130,126)-(260,204).
+    # With E-1 scissor, cyan must fill exactly the clipper and never bleed.
+    r = c.row(165, 152, 238)
+    ok &= check('E1 cyan fills clipper row y165 x152..238', r.count('C') > 80)
+    ok &= check('E1 no bleed LEFT (x132..148 @y165)', 'C' not in c.row(165, 132, 149))
+    ok &= check('E1 no bleed RIGHT (x242..258 @y165)', 'C' not in c.row(165, 242, 259))
+    ok &= check('E1 no bleed ABOVE (y128..138 @x160..230)', 'C' not in c.row(133, 160, 231))
+    ok &= check('E1 no bleed BELOW (y192..202 @x160..230)', 'C' not in c.row(197, 160, 231))
+    # No scissor leak onto later unclipped items: red strip must still reach
+    # x0 (first-drawn, but proves clip state off at pass start), and the
+    # status bar lime row is drawn after all scene items.
+    ok &= check('E1 no leak: lime status bar visible', c.status == 'churning(lime)')
+    return ok
+
 def main():
     if len(sys.argv) < 2:
         sys.exit('usage: verify_scan.py capture.png [--calib]')
@@ -143,6 +169,7 @@ def main():
     if '--calib' in sys.argv:
         return
     ok = step_d_regress(c)
+    ok = step_e1(c) and ok
     print('RESULT: ' + ('ALL PASS' if ok else 'FAILURES PRESENT'))
     sys.exit(0 if ok else 1)
 

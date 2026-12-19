@@ -95,6 +95,23 @@ func _ready() -> void:
 	print("PHASE1-STEPD: 4 AtlasTexture crops + FLIP_H raw rect wired")
 	if atlas_tex != null:
 		$FlipTest.texture = atlas_tex
+	# ---- Step E clip test (E-1): clipper ColorRect cyan (150,140,90x50)
+	# with clip_contents; child ColorRect bleeding to global
+	# (130,126)-(260,204). With E-1 scissor implemented, cyan must stay
+	# strictly inside x150..240, y140..190.
+	var clipper := ColorRect.new()
+	clipper.color = Color(0, 1, 1)
+	clipper.position = Vector2(150, 140)
+	clipper.size = Vector2(90, 50)
+	clipper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clipper.clip_contents = true
+	var bleed := ColorRect.new()
+	bleed.color = Color(0, 1, 1)
+	bleed.position = Vector2(-20, -14)
+	bleed.size = Vector2(130, 78)
+	clipper.add_child(bleed)
+	add_child(clipper)
+	print("PHASE1-STEPE1: clip test nodes wired")
 
 
 func _process(delta: float) -> void:

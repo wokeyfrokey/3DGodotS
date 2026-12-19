@@ -75,6 +75,8 @@ private:
 		Ref<Image> source; // keep alive / detect updates
 	};
 	HashMap<RID, CitroTexture> texture_cache;
+	// E-1: last clip rect applied to the hardware scissor (empty = off).
+	Rect2 current_clip;
 
 	static inline uint32_t _next_pow2(uint32_t v) {
 		v--;
@@ -274,6 +276,11 @@ private:
 		if (p_flags & CANVAS_RECT_FLIP_V) {
 			scale_y = -scale_y;
 		}
+		// NOTE (E-3): a negative-determinant basis (e.g. Sprite2D with
+		// scale.x=-1) reaches this path but is mis-anchored here: angle
+		// atan2(bx.y,bx.x) evaluates to PI and the rotation branch shifts
+		// pos by +draw_w; content also draws un-mirrored. Fix = decompose
+		// det<0 into clean angle + negative draw scale (E-0 findings).
 
 		C2D_ImageTint tint;
 		// Multiply-tint the texture by Godot's modulate (default tint mode
@@ -306,7 +313,51 @@ private:
 		C2D_DrawTriangle(a.x, a.y, clr, c.x, c.y, clr, d.x, d.y, clr, 0.0f);
 	}
 
+	// Apply (or clear) the hardware scissor for a screen-space clip rect.
+	// Only touches GPU state when the rect actually changes. C3D_SetScissor
+	// args are in the PICA's native 240x400 bottom-left space with axes
+	// swapped vs the 400x240 top screen (E-0 hardware-verified law: a call
+	// (p1,p2,p3,p4) leaves x in [400-p4,400-p2], y_top in [240-p3,240-p1]
+	// visible), so clip to screen rect [L,R]x[T,B] via (240-B,400-R,240-T,
+	// 400-L). citro2d batches vertices, so C2D_Flush() is mandatory BEFORE
+	// the state change so the previous batch keeps its own clip.
+	void _apply_clip(const Rect2 &p_clip) {
+		if (p_clip == current_clip) {
+			return;
+		}
+		C2D_Flush();
+		bool clipped = false;
+		if (p_clip.size.x > 0 && p_clip.size.y > 0) {
+			int L = MAX((int)p_clip.position.x, 0);
+			int T = MAX((int)p_clip.position.y, 0);
+			int R = MIN((int)(p_clip.position.x + p_clip.size.x), 400);
+			int B = MIN((int)(p_clip.position.y + p_clip.size.y), 240);
+			if (L < R && T < B) {
+				C3D_SetScissor(GPU_SCISSOR_NORMAL, 240 - B, 400 - R, 240 - T, 400 - L);
+				clipped = true;
+			}
+		}
+		if (!clipped) {
+			C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+		}
+		current_clip = p_clip;
+	}
+
 	void _render_item(Item *p_item, const Transform2D &p_canvas_transform, const Color &p_modulate) {
+		// ---- E-1: per-item scissor. Cull pre-intersects ALL nested clips
+		// into final_clip_owner->final_clip_rect, so one C3D_SetScissor per
+		// item suffices (no clip stack). TYPE_CLIP_IGNORE commands are not
+		// yet honored (they draw under the active clip; Phase 1+).
+		Rect2 clip; // empty = unclipped
+		if (p_item->final_clip_owner) {
+			// final_clip_rect is in canvas (item-absolute) space; the
+			// canvas transform maps it to the screen we're rasterizing.
+			clip = p_canvas_transform.xform(p_item->final_clip_owner->final_clip_rect);
+			if (clip.size.x < 1.0f || clip.size.y < 1.0f) {
+				return; // fully clipped away: nothing of this item shows
+			}
+		}
+		_apply_clip(clip);
 		Transform2D xf = p_canvas_transform * p_item->final_transform;
 		Color mod = p_modulate * p_item->final_modulate;
 
@@ -384,6 +435,8 @@ private:
 			}
 			item = item->next;
 		}
+		// Never leak the last item's clip into the next pass or the frame.
+		_apply_clip(Rect2());
 	}
 
 public:
