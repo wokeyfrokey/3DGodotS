@@ -1,15 +1,23 @@
 extends Node2D
-# 3DGodotS Phase 1 Step B: proves real scene data flows through
-# RasterizerCanvas3DS::canvas_render_items and settles the R/B channel
-# packing question (Red/Green/Blue strips must read correctly way round).
-# Also exercises the runtime texture upload path (PICA Morton swizzle,
-# GPU_RGBA8 byte order, pow2 padding) via a Sprite2D + ImageTexture.
+# 3DGodotS Phase 1 Steps B+C: proves real scene data flows through
+# RasterizerCanvas3DS::canvas_render_items (RGB strips) and settles the
+# runtime texture upload path (PICA Morton swizzle, GPU_RGBA8 byte order,
+# pow2 padding) via a procedural Sprite2D; then loads marker.ctex (Godot
+# GST2 pack resource) through the stock CompressedTexture2D loader and
+# churns a second copy to exercise C3D_TexDelete eviction.
 
 var t := 0.0
 var last_print := -10.0
+var churn := 0.0
+var churn_count := 0
 
 
 func _ready() -> void:
+	# Status bar (game y 230..238) self-reports script progress on the TOP
+	# screen, since bottom-console OCR is awkward: magenta = script never
+	# started, cyan = _ready entered, yellow = step-B texture set,
+	# white = step-C ctex block finished, red/green/blue strips stay as-is.
+	$Status.color = Color(0, 1, 1)
 	print("PHASE1-STEPB: main.gd _ready OK, 3 RGB ColorRects in tree")
 	# Runtime texture, NON-pow2 48x40 (padded to 64x64): TL=white TR=yellow
 	# BL=green BR=magenta. Verifies Morton swizzle, GPU_RGBA8 byte order,
@@ -33,13 +41,61 @@ func _ready() -> void:
 	tex.set_image(img)
 	$Sprite.texture = tex
 	$Sprite.position = Vector2(200.0, 160.0)
+	$Status.color = Color(1, 1, 0)
 	print("PHASE1-STEPB: ImageTexture set on Sprite2D (48x40 quad-color marker)")
+	# Step C: load a real pack resource from the PCK through the in-tree
+	# ResourceFormatLoaderCompressedTexture2D (Godot 4.3 GST2 container,
+	# DATA_FORMAT_IMAGE RGBA8; no PNG/WebP codec modules in this template).
+	# Zero platform code on the loading side: RS texture_2d_create feeds
+	# the same TextureStorage3DS -> C3D_Tex upload path as Step B.
+	# NOTE: the GDScript ResourceLoader singleton (core_bind) exposes exists()
+	# and load(), but NOT get_resource_type() in 4.3; use ClassDB-free checks.
+	print("PHASE1-STEPC: exists=", ResourceLoader.exists("res://marker.ctex"))
+	var ctex = load("res://marker.ctex")
+	if ctex == null:
+		print("PHASE1-STEPC: FATAL ctex load returned null")
+		return
+	print("PHASE1-STEPC: loaded=", ctex,
+		" class=", ctex.get_class(),
+		" size=", ctex.get_width(), "x", ctex.get_height(),
+		" fmt=", ctex.get_format(),
+		" rid_valid=", ctex.get_rid() != RID())
+	$SpriteCtex.texture = ctex
+	$SpriteCtex.position = Vector2(200.0, 80.0)
+	$Status.color = Color(1, 1, 1)
+	print("PHASE1-STEPC: marker.ctex (64x64, alpha regions) on SpriteCtex")
 
 
 func _process(delta: float) -> void:
 	t += delta
 	# Pulse the green strip so the frame loop is visibly alive.
 	$Green.color = Color(0, 1, 0) if int(t * 2) % 2 == 0 else Color(0, 0.4, 0)
+	# Texture churn: every 2s assign a FRESH CompressedTexture2D (separate
+	# instantiate() + load(), so a new RS texture RID each time) and drop
+	# the old one. Old refcount hits zero -> CompressedTexture2D dtor ->
+	# RS::free -> TextureStorage3DS::texture_free -> C3D_TexDelete. If
+	# eviction were broken this leaks 16KB linear per cycle and the
+	# EVICT console lines would be absent.
+	churn += delta
+	if churn >= 2.0:
+		churn = 0.0
+		# Resource.load() instances don't exist in 4.x GDScript; the
+		# core_bind singleton's load() with CACHE_MODE_IGNORE yields a
+		# FRESH CompressedTexture2D (new RS RID) on every call.
+		var fresh = ResourceLoader.load("res://marker.ctex", "", ResourceLoader.CACHE_MODE_IGNORE)
+		# NOTE: is_valid() is NOT a bound method in 4.x; test the Ref vs null.
+		# Status bar is on-screen telemetry (bottom console rows 21+ are
+		# clipped by the emulator window): orange = churn load failed,
+		# lime = assignment alive and churning.
+		if fresh != null:
+			$SpriteChurn.texture = fresh
+			churn_count += 1
+			$Status.color = Color(0.5, 1, 0)
+			if churn_count % 5 == 0:
+				print("PHASE1-STEPC: churn ", churn_count, " (t=", t, ")")
+		else:
+			$Status.color = Color(1, 0.5, 0)
+			print("PHASE1-STEPC: churn load FAILED")
 	if t - last_print >= 10.0:
 		last_print = t
 		print("PHASE1-STEPB: alive t=", t)

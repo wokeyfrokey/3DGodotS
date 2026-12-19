@@ -14,6 +14,7 @@
 #include "servers/rendering/dummy/storage/texture_storage.h"
 
 #include <citro2d.h>
+#include <stdio.h>
 
 /* ---------------------------------------------------------------------- */
 /*  Canvas rasterizer: turns RendererCanvasRender::Item command queues    */
@@ -182,6 +183,26 @@ private:
 
 		texture_cache[p_rid] = ct;
 		return &texture_cache[p_rid];
+	}
+
+	public:
+	// Drop the GPU copy of a Godot texture (freed/updated/replaced upstream).
+	// The next _get_citro_texture() re-imports from the fresh Image.
+	void invalidate_texture(RID p_rid) {
+		if (!texture_cache.has(p_rid)) {
+			return;
+		}
+		CitroTexture &ct = texture_cache[p_rid];
+		C3D_TexDelete(&ct.tex);
+		texture_cache.erase(p_rid);
+		// Bounded console proof for the Step C churn test (eviction really
+		// frees the C3D_Tex; silent once the log quota is spent).
+		static int evict_count = 0;
+		if (evict_count < 128) {
+			evict_count++;
+			printf("PHASE1-STEPC: C3D_TexDelete RID=%llu (cache_size=%d)\n",
+					(unsigned long long)p_rid.get_id(), (int)texture_cache.size());
+		}
 	}
 
 	void _draw_textured_rect(CitroTexture *p_tex, const Rect2 &p_rect, const Rect2 &p_source, const Transform2D &p_xf, const Color &p_modulate) {
@@ -372,8 +393,63 @@ public:
 
 private:
 	RID_PtrOwner<RenderTargetToken> rt_owner;
+	RasterizerCanvas3DS *canvas = nullptr;
+	// The dummy base stores the image once at initialize() and ignores
+	// texture_2d_update(), which would make ImageTexture.update() draw stale
+	// pixels. Keep our own latest-image map and serve it from texture_2d_get.
+	HashMap<RID, Ref<Image>> image_store;
 
 public:
+	// Citrio GPU textures live in the canvas cache; evict there whenever the
+	// base storage drops/refreshes a texture RID, else linear-heap C3D_Tex
+	// allocations leak and stale RID reuse draws garbage.
+	void set_canvas(RasterizerCanvas3DS *p_canvas) { canvas = p_canvas; }
+
+	void texture_2d_initialize(RID p_texture, const Ref<Image> &p_image) override {
+		if (canvas) {
+			canvas->invalidate_texture(p_texture);
+		}
+		if (p_image.is_valid()) {
+			image_store[p_texture] = p_image->duplicate();
+		}
+		RendererDummy::TextureStorage::texture_2d_initialize(p_texture, p_image);
+	}
+
+	void texture_free(RID p_rid) override {
+		if (canvas) {
+			canvas->invalidate_texture(p_rid);
+		}
+		image_store.erase(p_rid);
+		RendererDummy::TextureStorage::texture_free(p_rid);
+	}
+
+	void texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer = 0) override {
+		if (canvas) {
+			canvas->invalidate_texture(p_texture);
+		}
+		if (p_image.is_valid()) {
+			image_store[p_texture] = p_image->duplicate();
+		}
+	}
+
+	Ref<Image> texture_2d_get(RID p_texture) const override {
+		if (image_store.has(p_texture)) {
+			return image_store[p_texture];
+		}
+		return RendererDummy::TextureStorage::texture_2d_get(p_texture);
+	}
+
+	void texture_replace(RID p_texture, RID p_by_texture) override {
+		if (canvas) {
+			canvas->invalidate_texture(p_texture);
+			canvas->invalidate_texture(p_by_texture);
+		}
+		if (image_store.has(p_by_texture)) {
+			image_store[p_texture] = image_store[p_by_texture];
+		}
+		RendererDummy::TextureStorage::texture_replace(p_texture, p_by_texture);
+	}
+
 	RID render_target_create() override {
 		RenderTargetToken *tok = memnew(RenderTargetToken);
 		return rt_owner.make_rid(tok);
@@ -418,6 +494,7 @@ public:
 	RendererTextureStorage *get_texture_storage() override { return &texture_storage_3ds; }
 
 	void initialize() override {
+		texture_storage_3ds.set_canvas(&canvas3ds);
 		// gfxInitDefault() + consoleInit(GFX_BOTTOM) already ran in
 		// OS_3DS::initialize_core(); the bottom screen stays the debug console.
 		citro_ready = C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
