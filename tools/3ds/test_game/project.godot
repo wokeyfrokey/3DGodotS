@@ -1,0 +1,16 @@
+; Engine configuration file.
+; 3DGodotS Phase 1 Step B smoke-test project.
+; Plain-text settings are supported on the --main-pack boot path
+; (ProjectSettings::_load_settings_text_or_binary tries res://project.godot first).
+config_version=5
+
+[application]
+
+config/name="3DGodotS Phase1 Test"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3")
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=240

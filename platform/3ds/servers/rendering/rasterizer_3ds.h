@@ -22,6 +22,12 @@
 
 class RasterizerCanvas3DS : public RasterizerCanvasDummy {
 public:
+	// RasterizerDummy's base `canvas` member is constructed before ours and
+	// grabs RendererCanvasRender::singleton (its ctor ERR_FAILs for us, so
+	// Item::Polygon::create/free would route polygons into the dummy's
+	// no-op store). Re-register so the polygon pool lives here.
+	RasterizerCanvas3DS() { singleton = this; }
+
 	// citro2d color: packed RGBA8.
 	static inline u32 _color_to_c2d(const Color &p_color) {
 		return C2D_Color32(
@@ -62,6 +68,9 @@ private:
 		C3D_Tex tex;
 		Tex3DS_SubTexture subtex;
 		Size2i size; // original (unpadded) image size
+		Size2i padded; // pow2 texture dimensions actually uploaded
+		int subtex_width = 0;
+		int subtex_height = 0;
 		Ref<Image> source; // keep alive / detect updates
 	};
 	HashMap<RID, CitroTexture> texture_cache;
@@ -77,8 +86,8 @@ private:
 	}
 
 	// Upload a Godot texture RID into a citro2d-drawable C3D_Tex.
-	// Rows are flipped on upload so that subtex.top (higher v) maps to
-	// the image's first (top) row, matching Godot's Y-down convention.
+	// Data rows are NOT flipped: citro2d maps the quad top to
+	// subtex.bottom = v0 = first data row = image top row.
 	CitroTexture *_get_citro_texture(RID p_rid) {
 		RendererDummy::TextureStorage *ts = RendererDummy::TextureStorage::get_singleton();
 		if (!ts || !ts->owns_texture(p_rid)) {
@@ -112,23 +121,64 @@ private:
 		data.resize(pw * ph * 4); // zero-filled = transparent
 		uint8_t *dst = data.ptrw();
 		const uint8_t *src = img->get_data().ptr();
+		// NO vertical flip: with subtex top=1.0 (see below) the quad's top
+		// edge samples v=1.0 = the FIRST data row = image top row (verified
+		// with the 48x40/64x64 quadrant sprites). Each texel u32 is
+		// byte-swapped: PICA GPU_RGBA8 reads 0xRRGGBBAA (memory [A,B,G,R]),
+		// Godot stores [R,G,B,A].
 		for (int y = 0; y < h; y++) {
-			// flip: Godot row y -> buffer row (h - 1 - y)
-			memcpy(dst + (size_t)(h - 1 - y) * pw * 4, src + (size_t)y * w * 4, (size_t)w * 4);
+			uint32_t *d = (uint32_t *)(dst + (size_t)y * pw * 4);
+			const uint32_t *s = (const uint32_t *)(src + (size_t)y * w * 4);
+			for (int x = 0; x < w; x++) {
+				d[x] = __builtin_bswap32(s[x]);
+			}
 		}
-		C3D_TexUpload(&ct.tex, data.ptr());
+		// PICA SWIZZLE_2D (what C3D_TexInit allocates): 8x8 tiles stored
+		// row-major, Morton-interleaved inside each tile. GBATEK pixel
+		// address: YyyyyXxxxxyxyxyx -> bit0=x0 bit1=y0 bit2=x1 bit3=y1
+		// bit4=x2 bit5=y2 (verified against its 8x8 worked example).
+		Vector<uint8_t> swizzled;
+		swizzled.resize(pw * ph * 4);
+		uint8_t *sw = swizzled.ptrw();
+		const uint32_t tiles_w = pw >> 3;
+		for (uint32_t y = 0; y < ph; y++) {
+			for (uint32_t x = 0; x < pw; x++) {
+				uint32_t intra = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) |
+						((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+				size_t src_off = (((size_t)y * pw) + x) * 4;
+				size_t dst_off = ((((size_t)(y >> 3) * tiles_w + (x >> 3)) << 6) | intra) * 4;
+				memcpy(sw + dst_off, dst + src_off, 4);
+			}
+		}
+		C3D_TexUpload(&ct.tex, swizzled.ptr());
+		if (w != (int)pw || h != (int)ph) {
+			// Follow the Tex3DS_TextureImport convention for pow2-padded
+			// sources: the sub-texture pixel extent is the PADDED size and
+			// the UV bounds select the content corner. _draw_textured_rect
+			// compensates the draw scale so the quad still matches Godot's
+			// rect size.
+			ct.subtex_width = pw;
+			ct.subtex_height = ph;
+		} else {
+			ct.subtex_width = w;
+			ct.subtex_height = h;
+		}
 		C3D_TexSetFilter(&ct.tex, GPU_NEAREST, GPU_NEAREST);
 		C3D_TexSetWrap(&ct.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
 
 		ct.size = Size2i(w, h);
+		ct.padded = Size2i(pw, ph);
 		ct.source = img;
-		ct.subtex = (Tex3DS_SubTexture){ 0, 0, 0.0f, 1.0f, 1.0f, 0.0f };
-		ct.subtex.width = w;
-		ct.subtex.height = h;
+		ct.subtex = (Tex3DS_SubTexture){ 0, 0, 0.0f, 0.0f, 0.0f, 0.0f };
+		ct.subtex.width = ct.subtex_width;
+		ct.subtex.height = ct.subtex_height;
+		// PICA v=1.0 is the FIRST data row (verified with pow2 64x64:
+		// top=1/bottom=0 renders upright). Content rows [0,h) therefore
+		// live in v [1-h/ph, 1]; u=0 is the first column, content in [0,w].
 		ct.subtex.left = 0.0f;
 		ct.subtex.top = 1.0f;
-		ct.subtex.right = 1.0f;
-		ct.subtex.bottom = 0.0f;
+		ct.subtex.right = w / (float)pw;
+		ct.subtex.bottom = 1.0f - h / (float)ph;
 
 		texture_cache[p_rid] = ct;
 		return &texture_cache[p_rid];
@@ -137,14 +187,20 @@ private:
 	void _draw_textured_rect(CitroTexture *p_tex, const Rect2 &p_rect, const Rect2 &p_source, const Transform2D &p_xf, const Color &p_modulate) {
 		C2D_Image image;
 		Tex3DS_SubTexture sub = p_tex->subtex;
-		// Sub-rect in v-down space (see upload flip): top edge y -> v = 1 - y/h.
+		// PICA v space is inverted (v=1 -> first data row; see upload):
+		// quad top takes subtex.top, bottom takes subtex.bottom. Source
+		// rects are in Godot's row-down texture space.
 		if (p_source.size.x > 0 && p_source.size.y > 0 && p_tex->size.x > 0 && p_tex->size.y > 0) {
-			float sx = p_source.position.x / (float)p_tex->size.x;
-			float sy = p_source.position.y / (float)p_tex->size.y;
-			sub.left = sx;
-			sub.right = MIN(sx + p_source.size.x / (float)p_tex->size.x, 1.0f);
-			sub.top = 1.0f - sy;
-			sub.bottom = MAX(1.0f - (sy + p_source.size.y / (float)p_tex->size.y), 0.0f);
+			float pw = (float)p_tex->padded.x;
+			float ph = (float)p_tex->padded.y;
+			float sx = p_source.position.x;
+			float sy = p_source.position.y;
+			float sw = p_source.size.x;
+			float sh = p_source.size.y;
+			sub.left = sx / pw;
+			sub.right = MIN(sx + sw, (float)p_tex->size.x) / pw;
+			sub.top = 1.0f - sy / ph;
+			sub.bottom = 1.0f - MIN(sy + sh, (float)p_tex->size.y) / ph;
 		}
 		image.tex = &p_tex->tex;
 		image.subtex = &sub;
@@ -169,6 +225,14 @@ private:
 		Vector2 pos = p_xf.xform(p_rect.position);
 		float draw_w = p_rect.size.x * scale_x;
 		float draw_h = p_rect.size.y * scale_y;
+		// citro2d quad size = subtex.width/height × scale, and for padded
+		// pow2 textures subtex.width is the padded size, so compensate.
+		if (sub.width > 0) {
+			scale_x = draw_w / (float)sub.width;
+		}
+		if (sub.height > 0) {
+			scale_y = draw_h / (float)sub.height;
+		}
 
 		C2D_ImageTint tint;
 		// Multiply-tint the texture by Godot's modulate (default tint mode
@@ -291,21 +355,67 @@ public:
 };
 
 /* ---------------------------------------------------------------------- */
+/*  Texture storage: dummy + valid render-target RIDs.                    */
+/*                                                                        */
+/*  RendererViewport::draw_viewports() skips any viewport whose          */
+/*  render_target RID is invalid (renderer_viewport.cpp ~line 704).      */
+/*  The stock dummy storage returns RID() from render_target_create(),   */
+/*  so the root viewport would never reach _draw_viewport() and          */
+/*  canvas_render_items() would never be called. Hand out opaque token   */
+/*  RIDs (no GPU resources; we draw direct-to-screen) and claim the      */
+/*  target was "used" so WHEN_VISIBLE root viewports stay visible.       */
+/* ---------------------------------------------------------------------- */
+
+class TextureStorage3DS : public RendererDummy::TextureStorage {
+public:
+	struct RenderTargetToken {};
+
+private:
+	RID_PtrOwner<RenderTargetToken> rt_owner;
+
+public:
+	RID render_target_create() override {
+		RenderTargetToken *tok = memnew(RenderTargetToken);
+		return rt_owner.make_rid(tok);
+	}
+
+	void render_target_free(RID p_rid) override {
+		RenderTargetToken *tok = rt_owner.get_or_null(p_rid);
+		if (tok) {
+			rt_owner.free(p_rid);
+			memdelete(tok);
+		}
+	}
+
+	bool render_target_was_used(RID p_render_target) const override { return true; }
+
+	~TextureStorage3DS() {
+		List<RID> owned;
+		rt_owner.get_owned_list(&owned);
+		for (const RID &E : owned) {
+			RenderTargetToken *tok = rt_owner.get_or_null(E);
+			rt_owner.free(E);
+			if (tok) {
+				memdelete(tok);
+			}
+		}
+	}
+};
+
+/* ---------------------------------------------------------------------- */
 /*  Compositor: owns the citro2d frame cycle on GFX_TOP.                  */
 /* ---------------------------------------------------------------------- */
 
 class Rasterizer3DS : public RasterizerDummy {
 private:
 	RasterizerCanvas3DS canvas3ds;
+	TextureStorage3DS texture_storage_3ds;
 	C3D_RenderTarget *top_screen = nullptr;
 	bool citro_ready = false;
 
-	// Phase 1 Step A smoke test: hardcoded magenta quad proving the
-	// C3D/C2D pipeline + GFX_TOP output path works end to end.
-	bool smoke_quad_enabled = true;
-
 public:
 	RendererCanvasRender *get_canvas() override { return &canvas3ds; }
+	RendererTextureStorage *get_texture_storage() override { return &texture_storage_3ds; }
 
 	void initialize() override {
 		// gfxInitDefault() + consoleInit(GFX_BOTTOM) already ran in
@@ -313,6 +423,11 @@ public:
 		citro_ready = C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
 		if (citro_ready) {
 			C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+			// Default tint mode is Solid: PlainImageTint(color, 1.0) would
+			// REPLACE the texel color (observed: textured quads rendered as
+			// flat white regardless of texture). TintMult = texel * tint,
+			// i.e. Godot's modulate semantics.
+			C2D_SetTintMode(C2D_TintMult);
 			C2D_Prepare();
 			top_screen = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
 		}
@@ -326,13 +441,13 @@ public:
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		{
 			Color bg = RendererDummy::TextureStorage::get_singleton()->get_default_clear_color();
-			C3D_RenderTargetClear(top_screen, C3D_CLEAR_ALL, RasterizerCanvas3DS::_color_to_c2d(bg), 0);
+			// C3D_RenderTargetClear expects 0xAABBGGRR, i.e. the byte-reverse
+			// of C2D_Color32's 0xRRGGBBAA (verified: gray cleared as salmon).
+			u32 rgba = RasterizerCanvas3DS::_color_to_c2d(bg);
+			u32 abgr = ((rgba & 0xFFu) << 24) | ((rgba & 0xFF00u) << 8) | ((rgba >> 8) & 0xFF00u) | (rgba >> 24);
+			C3D_RenderTargetClear(top_screen, C3D_CLEAR_ALL, abgr, 0);
 		}
 		C2D_SceneBegin(top_screen);
-		if (smoke_quad_enabled) {
-			// Magenta smoke quad, top-left of GFX_TOP (400x240).
-			C2D_DrawRectSolid(20, 20, 0.0f, 120, 80, C2D_Color32(255, 0, 255, 255));
-		}
 	}
 
 	void end_frame(bool p_swap_buffers) override {
