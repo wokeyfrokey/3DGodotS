@@ -160,6 +160,32 @@ def step_e1(c):
     ok &= check('E1 no leak: lime status bar visible', c.status == 'churning(lime)')
     return ok
 
+def step_e3(c):
+    ok = True
+    # Probes use AtlasTexture crop (28,20,24,24) of marker: local content is
+    # RED(x28..31)|GREEN(x32..51) on top rows, BLUE|WHITE on bottom rows,
+    # i.e. a 4-col minority strip + 20-col majority. AABBs: P1 x118..142
+    # y38..62 (scale.x=-1), P2 x118..142 y73..97 (flip_h), P3 x158..182
+    # y38..62 (scale.y=-1), P4 x158..182 y73..97 (flip_v).
+    def seg(gy, xa, xb):
+        return ''.join(c.cls(x, gy) for x in range(xa, xb + 1))
+    def probe(name, x0, ytop, ybot, top_maj, top_min, top_min_left, bot_maj, bot_min, bot_min_left):
+        # top_min_left: minority 4-col strip sits at world LEFT (else RIGHT).
+        def row_ok(gy, maj, mn, mn_left):
+            if mn_left:
+                return seg(gy, x0 + 1, x0 + 4).count(mn) >= 3 and seg(gy, x0 + 6, x0 + 22).count(maj) >= 12
+            return seg(gy, x0 + 20, x0 + 23).count(mn) >= 3 and seg(gy, x0 + 1, x0 + 18).count(maj) >= 12
+        ot = any(row_ok(gy, top_maj, top_min, top_min_left) for gy in range(ytop - 4, ytop + 6))
+        ob = any(row_ok(gy, bot_maj, bot_min, bot_min_left) for gy in range(ybot - 4, ybot + 6))
+        return check(name, ot and ob)
+    # H-mirrored: green/red minority (R) moves RIGHT, white/blue minority (B) RIGHT
+    ok &= probe('E3 P1 scale.x=-1 H-mirror (G..R / W..B)', 118, 40, 57, 'G', 'R', False, 'W', 'B', False)
+    ok &= probe('E3 P2 flip_h parity', 118, 75, 92, 'G', 'R', False, 'W', 'B', False)
+    # V-mirrored: bottom content (blue/white) on TOP; minority stays LEFT
+    ok &= probe('E3 P3 scale.y=-1 V-mirror (B..W / R..G)', 158, 40, 57, 'W', 'B', True, 'G', 'R', True)
+    ok &= probe('E3 P4 flip_v parity', 158, 75, 92, 'W', 'B', True, 'G', 'R', True)
+    return ok
+
 def main():
     if len(sys.argv) < 2:
         sys.exit('usage: verify_scan.py capture.png [--calib]')
@@ -170,6 +196,7 @@ def main():
         return
     ok = step_d_regress(c)
     ok = step_e1(c) and ok
+    ok = step_e3(c) and ok
     print('RESULT: ' + ('ALL PASS' if ok else 'FAILURES PRESENT'))
     sys.exit(0 if ok else 1)
 

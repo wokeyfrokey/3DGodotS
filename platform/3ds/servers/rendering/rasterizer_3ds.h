@@ -241,6 +241,43 @@ private:
 		image.tex = &p_tex->tex;
 		image.subtex = &sub;
 
+		// E-3: axis-aligned MIRRORED basis (negative determinant, e.g.
+		// Sprite2D with scale.x=-1) must not be decomposed through
+		// atan2(bx.y,bx.x): a flipped first basis vector evaluates to PI and
+		// the rotation anchoring below displaces pos by +draw_w. Draw the
+		// transformed AABB instead, carrying the mirror as a citro2d-native
+		// negative draw scale (pixel-parity with the CANVAS_RECT_FLIP_*
+		// flags, which take the proven Step D path). Shear/rotation+mirror
+		// (non-axis-aligned) still falls through to the old path.
+		{
+			Vector2 mbx = p_xf.columns[0];
+			Vector2 mby = p_xf.columns[1];
+			float mdet = mbx.x * mby.y - mbx.y * mby.x;
+			if (mdet < -0.0001f && Math::abs(mbx.y) < 0.0001f && Math::abs(mby.x) < 0.0001f) {
+				float ex = p_rect.size.x * Math::abs(mbx.x);
+				float ey = p_rect.size.y * Math::abs(mby.y);
+				Vector2 mc = p_xf.xform(p_rect.position + p_rect.size * 0.5f);
+				float msx = sub.width > 0 ? ex / (float)sub.width : ex;
+				float msy = sub.height > 0 ? ey / (float)sub.height : ey;
+				if (mbx.x < 0) {
+					msx = -msx;
+				}
+				if (mby.y < 0) {
+					msy = -msy;
+				}
+				if (p_flags & CANVAS_RECT_FLIP_H) {
+					msx = -msx;
+				}
+				if (p_flags & CANVAS_RECT_FLIP_V) {
+					msy = -msy;
+				}
+				C2D_ImageTint mtint;
+				C2D_PlainImageTint(&mtint, _color_to_c2d(p_modulate), 1.0f);
+				C2D_DrawImageAt(image, mc.x - ex / 2.0f, mc.y - ey / 2.0f, 0.0f, &mtint, msx, msy);
+				return;
+			}
+		}
+
 		// Decompose the affine transform into pos / scale / rotation.
 		Vector2 bx = p_xf.columns[0];
 		Vector2 by = p_xf.columns[1];
@@ -276,11 +313,8 @@ private:
 		if (p_flags & CANVAS_RECT_FLIP_V) {
 			scale_y = -scale_y;
 		}
-		// NOTE (E-3): a negative-determinant basis (e.g. Sprite2D with
-		// scale.x=-1) reaches this path but is mis-anchored here: angle
-		// atan2(bx.y,bx.x) evaluates to PI and the rotation branch shifts
-		// pos by +draw_w; content also draws un-mirrored. Fix = decompose
-		// det<0 into clean angle + negative draw scale (E-0 findings).
+		// (Mirror bases with |bx.y| or |by.x| above eps = rotation+mirror or
+		// shear: not yet supported correctly, see the E-3 block above.)
 
 		C2D_ImageTint tint;
 		// Multiply-tint the texture by Godot's modulate (default tint mode

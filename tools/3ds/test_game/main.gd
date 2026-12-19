@@ -111,6 +111,37 @@ func _ready() -> void:
 	bleed.size = Vector2(130, 78)
 	clipper.add_child(bleed)
 	add_child(clipper)
+	# ---- E-3 mirror probes: one AtlasTexture crop Rect2(28,20,24,24) of
+	# marker (content rows: RED|GREEN top, BLUE|WHITE bottom, 24x24).
+	# scale.x=-1 (new det<0 path) must pixel-match flip_h (old flags path);
+	# scale.y=-1 must pixel-match flip_v. Expected footprints (centered):
+	#   P1 (130,50) scale(-1,1): x118..142 y38..62, H-swapped: G|R / W|B
+	#   P2 (130,85) flip_h:      x118..142 y73..97, same as P1
+	#   P3 (170,50) scale(1,-1): x158..182 y38..62, V-swapped: B|W / R|G
+	#   P4 (170,85) flip_v:      x158..182 y73..97, same as P3
+	var a_q = AtlasTexture.new()
+	a_q.atlas = ctex
+	a_q.region = Rect2(28, 20, 24, 24)
+	var p1 := Sprite2D.new()
+	p1.texture = a_q
+	p1.position = Vector2(130, 50)
+	p1.scale = Vector2(-1, 1)
+	add_child(p1)
+	var p2 := Sprite2D.new()
+	p2.texture = a_q
+	p2.position = Vector2(130, 85)
+	p2.flip_h = true
+	add_child(p2)
+	var p3 := Sprite2D.new()
+	p3.texture = a_q
+	p3.position = Vector2(170, 50)
+	p3.scale = Vector2(1, -1)
+	add_child(p3)
+	var p4 := Sprite2D.new()
+	p4.texture = a_q
+	p4.position = Vector2(170, 85)
+	p4.flip_v = true
+	add_child(p4)
 	print("PHASE1-STEPE1: clip test nodes wired")
 
 
