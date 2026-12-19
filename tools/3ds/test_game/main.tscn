@@ -1,7 +1,8 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://main.gd" id="1"]
 [ext_resource type="CompressedTexture2D" path="res://marker.ctex" id="2"]
+[ext_resource type="Script" path="res://flip_draw.gd" id="5_flip"]
 
 [node name="Main" type="Node2D"]
 script = ExtResource("1")
@@ -38,3 +39,18 @@ offset_top = 230.0
 offset_right = 400.0
 offset_bottom = 238.0
 color = Color(1, 0, 1, 1)
+
+[node name="AtlasRed" type="Sprite2D" parent="."]
+position = Vector2(155, 29)
+
+[node name="AtlasLime" type="Sprite2D" parent="."]
+position = Vector2(39, 130)
+
+[node name="AtlasVBend" type="Sprite2D" parent="."]
+position = Vector2(156, 218)
+
+[node name="AtlasWhite" type="Sprite2D" parent="."]
+position = Vector2(315, 50)
+
+[node name="FlipTest" type="Sprite2D" parent="."]
+script = ExtResource("5_flip")

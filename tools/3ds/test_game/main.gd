@@ -10,6 +10,7 @@ var t := 0.0
 var last_print := -10.0
 var churn := 0.0
 var churn_count := 0
+var atlas_tex: Texture2D = null
 
 
 func _ready() -> void:
@@ -18,6 +19,10 @@ func _ready() -> void:
 	# started, cyan = _ready entered, yellow = step-B texture set,
 	# white = step-C ctex block finished, red/green/blue strips stay as-is.
 	$Status.color = Color(0, 1, 1)
+	# Main's own _draw() commands live on the PARENT canvas item, which sorts
+	# before its ColorRect children; lift z so the FLIP_H test strip isn't
+	# buried under the blue strip it lands on.
+	z_index = 5
 	print("PHASE1-STEPB: main.gd _ready OK, 3 RGB ColorRects in tree")
 	# Runtime texture, NON-pow2 48x40 (padded to 64x64): TL=white TR=yellow
 	# BL=green BR=magenta. Verifies Morton swizzle, GPU_RGBA8 byte order,
@@ -64,6 +69,32 @@ func _ready() -> void:
 	$SpriteCtex.position = Vector2(200.0, 80.0)
 	$Status.color = Color(1, 1, 1)
 	print("PHASE1-STEPC: marker.ctex (64x64, alpha regions) on SpriteCtex")
+	# Step D: AtlasTexture source-rects. In 4.3 AtlasTexture borrows the
+	# atlas RID and reaches us as TYPE_RECT + CANVAS_RECT_REGION with
+	# source = crop rect in true-texture pixels. Crops are chosen inside
+	# the quadrant zones (marker split at x/y=32, blend band at x22..41
+	# y27..36) so each has one unambiguous expected color.
+	atlas_tex = ctex
+	var a_red = AtlasTexture.new()
+	a_red.atlas = ctex
+	a_red.region = Rect2(6, 6, 20, 18)  # non-square pure RED
+	$AtlasRed.texture = a_red
+	var a_lime = AtlasTexture.new()
+	a_lime.atlas = ctex
+	a_lime.region = Rect2(38, 8, 18, 20)  # pure LIME
+	$AtlasLime.texture = a_lime
+	var a_bend = AtlasTexture.new()
+	a_bend.atlas = ctex
+	a_bend.region = Rect2(10, 24, 12, 16)  # rows: RED over BLUE (v-test)
+	$AtlasVBend.texture = a_bend
+	var a_white = AtlasTexture.new()
+	a_white.atlas = ctex
+	a_white.region = Rect2(32, 32, 30, 30)  # exact BR quadrant (no bleed)
+	$AtlasWhite.texture = a_white
+	$AtlasWhite.scale = Vector2(2, 2)  # quad must be 60x60, not 128 (atlas)
+	print("PHASE1-STEPD: 4 AtlasTexture crops + FLIP_H raw rect wired")
+	if atlas_tex != null:
+		$FlipTest.texture = atlas_tex
 
 
 func _process(delta: float) -> void:

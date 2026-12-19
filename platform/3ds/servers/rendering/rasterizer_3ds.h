@@ -198,19 +198,25 @@ private:
 		// Bounded console proof for the Step C churn test (eviction really
 		// frees the C3D_Tex; silent once the log quota is spent).
 		static int evict_count = 0;
-		if (evict_count < 128) {
+		if (evict_count < 10) {
 			evict_count++;
 			printf("PHASE1-STEPC: C3D_TexDelete RID=%llu (cache_size=%d)\n",
 					(unsigned long long)p_rid.get_id(), (int)texture_cache.size());
 		}
 	}
 
-	void _draw_textured_rect(CitroTexture *p_tex, const Rect2 &p_rect, const Rect2 &p_source, const Transform2D &p_xf, const Color &p_modulate) {
+	void _draw_textured_rect(CitroTexture *p_tex, const Rect2 &p_rect, const Rect2 &p_source, uint32_t p_flags, const Transform2D &p_xf, const Color &p_modulate) {
 		C2D_Image image;
 		Tex3DS_SubTexture sub = p_tex->subtex;
 		// PICA v space is inverted (v=1 -> first data row; see upload):
 		// quad top takes subtex.top, bottom takes subtex.bottom. Source
 		// rects are in Godot's row-down texture space.
+		// CANVAS_RECT_REGION: `p_source` selects the crop (AtlasTexture /
+		// draw_texture_rect_region path); the quad extent stays subtex
+		// width/height so the compensating draw scale below maps it onto
+		// p_rect.size exactly.
+		// CANVAS_RECT_TILE / TRANSPOSE cannot be expressed with a
+		// clamped citro2d sub-texture: not yet supported (Phase 1+).
 		if (p_source.size.x > 0 && p_source.size.y > 0 && p_tex->size.x > 0 && p_tex->size.y > 0) {
 			float pw = (float)p_tex->padded.x;
 			float ph = (float)p_tex->padded.y;
@@ -223,6 +229,13 @@ private:
 			sub.top = 1.0f - sy / ph;
 			sub.bottom = 1.0f - MIN(sy + sh, (float)p_tex->size.y) / ph;
 		}
+		// Keep top > bottom always: citro3d treats a subtexture with
+		// top < bottom as quarter-turn CCW rotated (Tex3DS_SubTextureRotated),
+		// so FLIP_V must NOT swap the v bounds. Flips are expressed the
+		// citro2d-native way below: negative draw scale (base.h documents
+		// "negative values apply a ... flip"), and C2D_DrawImage swaps the
+		// UV corners when pos.w/h < 0 while C2Di_CalcQuad uses fabs so the
+		// quad geometry (position + size) is unaffected.
 		image.tex = &p_tex->tex;
 		image.subtex = &sub;
 
@@ -253,6 +266,13 @@ private:
 		}
 		if (sub.height > 0) {
 			scale_y = draw_h / (float)sub.height;
+		}
+		// citro2d-native flips (see comment above).
+		if (p_flags & CANVAS_RECT_FLIP_H) {
+			scale_x = -scale_x;
+		}
+		if (p_flags & CANVAS_RECT_FLIP_V) {
+			scale_y = -scale_y;
 		}
 
 		C2D_ImageTint tint;
@@ -302,7 +322,7 @@ private:
 					if (cr->texture.is_valid()) {
 						CitroTexture *tex = _get_citro_texture(cr->texture);
 						if (tex) {
-							_draw_textured_rect(tex, cr->rect, cr->source, xf, col);
+							_draw_textured_rect(tex, cr->rect, cr->source, cr->flags, xf, col);
 							break;
 						}
 					}
