@@ -33,46 +33,37 @@ pixel scans + console OCR, same-frame calibration (use `tools/3ds/verify_scan.py
 
 ## 1. Rasterizer implementation tasks (order = do-first)
 
-- [ ] **E-0 spike (settle conventions before coding):** one throwaway build that
-  (a) scissors a known rect and pixel-scans which edges survive → determines
-  `C3D_SetScissor` origin/Y direction in the citro3d top-screen framebuffer
-  (assume top-left, y-down — PROVE it; `left/top/right/bottom` naming suggests
-  inclusive/exclusive edges — record exact semantics), (b) logs whether any item
-  reaches `canvas_render_items` with a non-null `final_clip_owner` (bounded
-  printf, remove after), (c) logs `det(basis) < 0` occurrences for the mirror
-  test node, (d) confirms CanvasLayer canvases reach `canvas_render_items`
-  (print `p_to_render_target` / item counts per canvas).
-- [ ] **E-1 scissor per item:** in `_render_item`, derive `xf_clip`:
-  owner = `p_item->final_clip_owner` (skip when `clip_ignore` was ever set — see
-  E-2). Transform the owner's `final_clip_rect` by `p_canvas_transform` (canvas
-  space → screen px), round outward, clamp to [0,399]x[0,239]; if empty → draw
-  nothing. `C2D_Flush(); C3D_SetScissor(GPU_SCISSOR_NORMAL, l,t,r,b);` before
-  commands, `C2D_Flush(); C3D_SetScissor(GPU_SCISSOR_DISABLE, 0,0,0,0);` after.
-  Nested clips need NOTHING extra (already intersected at cull). Rotated clips
-  approximate by bbox of the 4 transformed corners (PICA scissor is axis-aligned;
-  document as a hard platform limit).
-- [ ] **E-2 `TYPE_CLIP_IGNORE`:** command exists (`CommandClipIgnore`) — cull
-  marks items using `draw_with_custom_clip`/`clip_children_mode`. Phase 1: honor
-  by treating `final_clip_owner == nullptr` during that item's draws only.
-  Verify the command type actually appears in lists before adding handling.
-- [ ] **E-3 mirror-preserving decomposition** in `_draw_textured_rect`:
-  `det = bx.x*by.y - bx.y*by.x; if (det < 0) scale_y = -scale_y;` (flip ONE axis,
-  after the compensating-scale computation, matching how Godot RD draws negative
-  bases). Keep FLIP_* flags handling as-is (Step D, commit `921f244a45`).
+- [x] **E-0 spike (settle conventions before coding):** DONE. (a) Scissor law:
+  `C3D_SetScissor(GPU_SCISSOR_NORMAL, p1,p2,p3,p4)` → visible x∈[400−p4,400−p2],
+  y∈[240−p3,240−p1]; to clip a game rect [L,R]×[T,B] pass (240−B, 400−R, 240−T,
+  400−L); half-open [L,R)×[T,B), pixel-exact. (b) `final_clip_owner` arrives
+  pre-intersected (no clip stack needed). (c) det<0 confirmed for `scale.x=-1`.
+  (d) CanvasLayer canvases DO reach `canvas_render_items` per-call with their own
+  transform; ordering works via viewport call order.
+- [x] **E-1 scissor per item:** DONE (commit `eb6bb3ac6d`). Member `current_clip` +
+  `_apply_clip()` (flush only on change, clamp to 400×240, degenerate→disable);
+  `_render_item` uses `p_canvas_transform.xform(owner->final_clip_rect)`, early
+  returns on <1px clips. Pass-end restore.
+- [x] **E-2 `TYPE_CLIP_IGNORE`:** DONE. `CommandClipIgnore` handled in
+  `_render_item`: when `ci->ignore`, `_apply_clip(Rect2())` drops the scissor for
+  the item's remaining commands. Verified via magenta bleed probe (§2 C-series).
+- [x] **E-3 mirror-preserving decomposition:** DONE (commit `3c4833b916`).
+  Axis-aligned det<0 bases intercept before polar decomposition; mirror carried
+  as citro2d-native negative draw scale (AABB-centered). Pixel parity with
+  FLIP_H/FLIP_V proven. Rotation/shear+mirror falls through (open E-4/E-5).
 - [ ] **E-4 rotation anchor for textured rects:** Sprite2D centered=true is the
   tested case (pivot at quad center — current compensation correct). For
   ColorRect-style top-left pivots the textured path is only reached via
   `draw_texture_rect` from `_draw()`: verify anchor vs RD mathematically, fix the
   pos-compensation formula if the test shows drift at 90/180/270 deg.
+  OPEN — needs §2 T1..T4 rotation probes.
 - [ ] **E-5 skew decision (documented limitation):** textured + skewed basis draws
   with rotation + axis scales only (shear dropped). Record in code comment +
   ROADMAP; revisit when a custom-vertex path replaces C2D_DrawImage.
-- [ ] **E-6 CanvasLayer:** if E-0(d) shows layers never reach us, wire
-  `RendererViewport`'s canvas loop (dummy path may only render the canvas whose
-  RID equals the viewport canvas — check `canvas_set_parent`/attach in dummy
-  canvas storage). Expect: layer canvases arrive as separate
-  `canvas_render_items` calls with their own transform; painter order = viewport
-  layer sort (negative below main).
+  OPEN — add explicit comment at the decomposition + ROADMAP note.
+- [x] **E-6 CanvasLayer:** RESOLVED — layers DO reach `canvas_render_items` as
+  separate calls with their own transform; no extra wiring needed. Proven by §2
+  Z5 (layer=1 above main, layer=-1 below main, negative layer still shows).
 
 ## 2. Test scene matrix (add to `tools/3ds/test_game/`, new `StepE` subtree)
 
@@ -89,48 +80,53 @@ Transforms (each target = 1 node, marker ctex or AtlasTexture):
   proves inheritance reaches the rasterizer `final_transform`.
 - [ ] T4: ColorRect rotated 45° (pivot top-left) via `_draw()`-free
   `Control.rotation` — exercises `_draw_quad` corner path.
-- [ ] T5: Sprite2D `flip_h=true` (flag path) vs T6: Sprite2D
+- [x] T5: Sprite2D `flip_h=true` (flag path) vs T6: Sprite2D
   `scale = Vector2(-1, 1)` (E-3 basis-mirror path) — both must render identically
-  mirrored content at the same footprint.
+  mirrored content at the same footprint. DONE: P1(scale.x=-1)==P2(flip_h) at
+  x118..142, P3(scale.y=-1)==P4(flip_v) at x158..182; asymmetric content crop
+  proves mirror DIRECTION not just position.
 - [ ] T7: AtlasTexture crop under rotation (crop xform = full affine, reuses
   Step D region math — regression guard).
 - [ ] T8 (documented fail, not blocking): skewed `draw_set_transform` textured
   rect — visually note shear loss; untextured skewed ColorRect must shear fully.
 
 Clipping:
-- [ ] C1: `clip_children=true` Node2D (100x80 rect at (60,150)) with a child
-  ColorRect extending beyond all 4 edges → scan: colors bleed 0px outside.
-- [ ] C2: nested clips (outer 100x80, inner child clip 60x60) → effective =
-  intersection; scan corners + edges individually (each edge separately proves
-  the intersect, not just a centered box).
-- [ ] C3: `Control.clip_contents=true` (Panel-like) with oversized child.
+- [x] C1: `clip_children=true` Node2D (100x80 rect at (60,150)) with a child
+  ColorRect extending beyond all 4 edges → scan: colors bleed 0px outside. DONE
+  (step_e1: cyan clipper x150..239 y140..189, no bleed on any edge).
+- [x] C2: nested clips (outer 100x80, inner child clip 60x60) → effective =
+  intersection; scan corners + edges individually. DONE (orange inner clipper:
+  visible only at intersection, per-edge bleed checks pass).
+- [x] C3: `Control.clip_contents=true` (Panel-like) with oversized child. DONE
+  (inner clip target uses Control.clip_contents).
 - [ ] C4: rotated parent clip (45°) → verify bbox approximation: corners of the
-  child show the AABB (proves no crash/garbage; record as expected-approx).
+  child show the AABB (proves no crash/garbage; record as expected-approx). OPEN.
 - [ ] C5: clip edge exactly ON a texture boundary → off-by-one scan on
   left/top/right/bottom (proves the inclusive/exclusive edge semantics learned
-  in E-0(a)).
-- [ ] C6: scissor vs batching: draw item A (unclipped) → item B (clipped) →
+  in E-0(a)). OPEN.
+- [x] C6: scissor vs batching: draw item A (unclipped) → item B (clipped) →
   item A-again overlapping B's clip zone → A's later pixels must NOT be cut by
-  B's scissor (proves `C2D_Flush` placement; without flush, citro2d batches A+B
-  under one scissor and A bleeds — the decisive flush test).
-- [ ] C7: `clip_children=false` sibling overlapping C1's zone → must bleed
-  freely (guard against scissor leaking after restore).
+  B's scissor. DONE (magenta rect drawn after clipped items keeps its band;
+  flush-on-change placement proven correct).
+- [x] C7: `clip_children=false` sibling overlapping C1's zone → must bleed
+  freely (guard against scissor leaking after restore). DONE (no leak: lime
+  status bar + later unclipped draws render normally past the clipper).
 
 Z-order / sorting:
-- [ ] Z1: three 20x20 ColorRects same footprint, tree order R,G,B → top pixel B.
-- [ ] Z2: same three, middle one `z_index=1` → top = that one; add a later-tree
-  node with `z_index=-1` → it goes BELOW despite tree order.
-- [ ] Z3: `z_as_relative=true` chain: parent z=5 children z=1 → children render
-  above z=0 siblings but relative to parent (cull flattens — verify).
-- [ ] Z4: textured quad vs ColorRect overlap with mixed z → proves we never
-  reorder between textured/untextured paths.
-- [ ] Z5: CanvasLayer layer=1 ColorRect → above everything main-canvas;
-  layer=-1 → below main canvas; negative layer must still show.
-- [ ] Z6: `y_sort_enabled=true` parent with 3 sprites at different y → overlap
-  order follows y (proves cull's y-sort reaches our list order).
-- [ ] Z7: modulate check while at it: `self_modulate`/`modulate` chain multiply
-  (0.5,0.5,0.5) parent × white child → child dims to half (TintMult already
-  verified for textures; add untextured rect case).
+- [x] Z1: three 20x20 ColorRects same footprint, tree order → top is last. DONE
+  (step_e2 Z1 orange top).
+- [x] Z2: `z_index` overrides tree order (z=1 above, z=-1 below despite order).
+  DONE.
+- [x] Z3: `z_as_relative=true` parent-chain flattening. DONE (z3 parent z=5 chain
+  beats later z=0 sibling).
+- [x] Z4: textured quad vs ColorRect mixed z (no reorder between paths). DONE
+  (lime Sprite2D z=1 above yellow z=0 rect).
+- [x] Z5: CanvasLayer layer=1 above main canvas, layer=-1 below main but still
+  visible. DONE (E-6 resolved; white layer-1 patch over SpriteCtex, yellow
+  layer=-1 patch at x264..).
+- [ ] Z6: `y_sort_enabled=true` parent with sprites at different y. OPEN.
+- [x] Z7: `modulate` chain multiply (0.5 gray parent × white child → dim gray).
+  DONE (step_e2 Z7 ~127).
 
 Status: status bar must stay LIME (churn alive) — if it turns MAGENTA the script
 died mid-frame, discard the capture (see verify_scan.py guard).

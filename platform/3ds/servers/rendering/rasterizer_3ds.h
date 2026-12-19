@@ -452,9 +452,19 @@ private:
 						}
 					}
 				} break;
+				case Item::Command::TYPE_CLIP_IGNORE: {
+					// E-2: honor clip_ignore by dropping the scissor for this
+					// item's remaining commands (mirrors the RD renderer's
+					// one-way flag). Next item re-applies its own clip via
+					// _apply_clip's change detection.
+					Item::CommandClipIgnore *ci = static_cast<Item::CommandClipIgnore *>(cmd);
+					if (ci->ignore) {
+						_apply_clip(Rect2());
+					}
+				} break;
 				default:
 					// TYPE_NINEPATCH / PRIMITIVE / MESH / MULTIMESH / PARTICLES /
-					// CLIP_IGNORE / ANIMATION_SLICE: not yet supported (Phase 1+).
+					// ANIMATION_SLICE: not yet supported (Phase 1+).
 					break;
 			}
 		}

@@ -110,7 +110,134 @@ func _ready() -> void:
 	bleed.position = Vector2(-20, -14)
 	bleed.size = Vector2(130, 78)
 	clipper.add_child(bleed)
+	# ---- E-2 C2 nested clip: inner clip_contents Control (10,10,30x30) +
+	# orange child bleeding to (155,145)-(195,185). Effective clip must be
+	# the intersection: orange visible only at x160..190, y150..180.
+	var inner := Control.new()
+	inner.position = Vector2(10, 10)
+	inner.size = Vector2(30, 30)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.clip_contents = true
+	var oni := ColorRect.new()
+	oni.color = Color(1, 0.5, 0)
+	oni.position = Vector2(-5, -5)
+	oni.size = Vector2(40, 40)
+	oni.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(oni)
+	clipper.add_child(inner)
+	# ---- E-2 CLIP_IGNORE probe (magenta, bleeds outside clipper by design).
+	var cis := Node2D.new()
+	cis.set_script(load("res://clip_ignore_draw.gd"))
+	clipper.add_child(cis)
 	add_child(clipper)
+	# ---- E-2 C6 flush sanity: unclipped magenta drawn AFTER the clipped
+	# items, overlapping the clipper's top edge. If vertex flush/scissor
+	# ordering were wrong it would lose its y133..139 band.
+	var mag := ColorRect.new()
+	mag.color = Color(1, 0, 1)
+	mag.position = Vector2(225, 133)
+	mag.size = Vector2(10, 10)
+	mag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(mag)
+	# ---- E-2 Z-order matrix on the red strip band (y158..176).
+	# Z1 tree order: M then Y then O -> orange top.
+	var z1 := Node2D.new()
+	z1.position = Vector2(12, 158)
+	add_child(z1)
+	for zc in [Color(1, 0, 1), Color(1, 1, 0), Color(1, 0.5, 0)]:
+		var zr := ColorRect.new()
+		zr.color = zc
+		zr.size = Vector2(16, 16)
+		zr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		z1.add_child(zr)
+	# Z2 z_index: orange z=0 first, yellow z=1 second, magenta z=-1 LAST in
+	# tree -> yellow must top the stack and magenta be fully hidden.
+	var z2 := Node2D.new()
+	z2.position = Vector2(40, 158)
+	add_child(z2)
+	var z2a := ColorRect.new()
+	z2a.color = Color(1, 0.5, 0)
+	z2a.size = Vector2(16, 16)
+	z2a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z2.add_child(z2a)
+	var z2b := ColorRect.new()
+	z2b.color = Color(1, 1, 0)
+	z2b.size = Vector2(16, 16)
+	z2b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z2b.z_index = 1
+	z2.add_child(z2b)
+	var z2c := ColorRect.new()
+	z2c.color = Color(1, 0, 1)
+	z2c.size = Vector2(16, 16)
+	z2c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z2c.z_index = -1
+	z2.add_child(z2c)
+	# Z3 z_as_relative chain: parent z=5 (added FIRST) with orange child vs
+	# yellow sibling added LAST at z=0 -> parent chain must win (orange top).
+	var z3 := Node2D.new()
+	z3.position = Vector2(65, 158)
+	z3.z_index = 5
+	add_child(z3)
+	var z3a := ColorRect.new()
+	z3a.color = Color(1, 0.5, 0)
+	z3a.size = Vector2(16, 16)
+	z3a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z3.add_child(z3a)
+	var z3b := ColorRect.new()
+	z3b.color = Color(1, 1, 0)
+	z3b.position = Vector2(65, 158)
+	z3b.size = Vector2(16, 16)
+	z3b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(z3b)
+	# Z4 textured vs untextured mixed z: lime crop sprite z=1 added BEFORE a
+	# yellow rect z=0 -> lime must render above yellow.
+	if atlas_tex != null:
+		var a_lime2 = AtlasTexture.new()
+		a_lime2.atlas = ctex
+		a_lime2.region = Rect2(38, 8, 14, 16)
+		var z4 := Sprite2D.new()
+		z4.texture = a_lime2
+		z4.position = Vector2(98, 166)
+		z4.z_index = 1
+		add_child(z4)
+	var z4r := ColorRect.new()
+	z4r.color = Color(1, 1, 0)
+	z4r.position = Vector2(90, 158)
+	z4r.size = Vector2(16, 16)
+	z4r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(z4r)
+	# Z7 modulate chain: parent modulate 0.5 x white child -> dim gray.
+	var z7 := Node2D.new()
+	z7.position = Vector2(110, 158)
+	z7.modulate = Color(0.5, 0.5, 0.5)
+	add_child(z7)
+	var z7c := ColorRect.new()
+	z7c.color = Color(1, 1, 1)
+	z7c.size = Vector2(14, 14)
+	z7c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z7.add_child(z7c)
+	# Z5 CanvasLayer ordering: layer 1 white patch over SpriteCtex's blue
+	# quadrant; layer -1 yellow patch over the green strip (below main
+	# canvas, but nothing main draws there so it must still show).
+	var lhi := CanvasLayer.new()
+	lhi.layer = 1
+	var lhir := ColorRect.new()
+	lhir.color = Color(1, 1, 1)
+	lhir.position = Vector2(190, 100)
+	lhir.size = Vector2(12, 8)
+	lhir.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lhi.add_child(lhir)
+	add_child(lhi)
+	var llo := CanvasLayer.new()
+	llo.layer = -1
+	var llor := ColorRect.new()
+	llor.color = Color(1, 1, 0)
+	llor.position = Vector2(264, 212)
+	llor.size = Vector2(14, 8)
+	llor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	llo.add_child(llor)
+	add_child(llo)
+	print("PHASE1-STEPE1: clip test nodes wired")
 	# ---- E-3 mirror probes: one AtlasTexture crop Rect2(28,20,24,24) of
 	# marker (content rows: RED|GREEN top, BLUE|WHITE bottom, 24x24).
 	# scale.x=-1 (new det<0 path) must pixel-match flip_h (old flags path);

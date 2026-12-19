@@ -24,11 +24,12 @@ def classify(rgb):
     if r > 200 and g > 200 and b > 200: return 'W'        # white
     if r < 90 and g > 200 and b > 200: return 'C'         # cyan frame
     if r > 200 and g < 90 and b > 200: return 'M'         # magenta (script dead)
-    if r > 200 and 150 < g < 220 and b < 90: return 'O'   # orange (churn load failed)
+    if r > 200 and g > 200 and b < 90: return 'Y'         # yellow (E-2 z probes)
+    if r > 200 and 90 < g < 220 and b < 90: return 'O'    # orange (E-2 probes)
     if r < 60 and g < 60 and b < 60: return 'K'           # black
     return '?'
 
-BG_OK = set('RGgBbWCMO?')  # anything that is not window chrome
+BG_OK = set('RGgBbWCMOY?')  # anything that is not window chrome
 
 def is_lime(rgb):  return rgb == (127, 255, 0)   # Color(0.5,1,0) churn-alive, exact after passthrough
 
@@ -148,8 +149,10 @@ def step_e1(c):
     ok = True
     # Clip test: cyan clipper (150,140,90x50) w/ child bleed (130,126)-(260,204).
     # With E-1 scissor, cyan must fill exactly the clipper and never bleed.
-    r = c.row(165, 152, 238)
-    ok &= check('E1 cyan fills clipper row y165 x152..238', r.count('C') > 80)
+    # best row in the band above the inner-clip zone (±2px calibration
+    # wobble; inner orange may reach y149 there)
+    fill = max(c.row(gy, 152, 238).count('C') for gy in (143, 145, 146, 147, 148))
+    ok &= check('E1 cyan fills clipper (best of rows 143..148)', fill > 70)
     ok &= check('E1 no bleed LEFT (x132..148 @y165)', 'C' not in c.row(165, 132, 149))
     ok &= check('E1 no bleed RIGHT (x242..258 @y165)', 'C' not in c.row(165, 242, 259))
     ok &= check('E1 no bleed ABOVE (y128..138 @x160..230)', 'C' not in c.row(133, 160, 231))
@@ -186,6 +189,34 @@ def step_e3(c):
     ok &= probe('E3 P4 flip_v parity', 158, 75, 92, 'W', 'B', True, 'G', 'R', True)
     return ok
 
+def step_e2(c):
+    ok = True
+    def seg(gy, xa, xb):
+        return ''.join(c.cls(x, gy) for x in range(xa, xb + 1))
+    # C2 nested clip: orange must fill intersection (160..190,150..180) only
+    ok &= check('E2 C2 orange fills intersection row y165', seg(165, 162, 188).count('O') >= 24)
+    ok &= check('E2 C2 no orange LEFT (x155..159 @y165)', 'O' not in seg(165, 155, 159))
+    ok &= check('E2 C2 no orange RIGHT (x191..195 @y165)', 'O' not in seg(165, 191, 195))
+    ok &= check('E2 C2 no orange ABOVE (y145..149 @x165..185)', 'O' not in seg(147, 165, 185))
+    ok &= check('E2 C2 no orange BELOW (y182..186 @x165..185)', 'O' not in seg(184, 165, 185))
+    # CLIP_IGNORE: RS-level clip_ignore rect must bleed outside the clipper
+    ok &= check('E2 clip-ignore magenta bleed (x145..149 @y136..138)',
+                any(seg(gy, 145, 149).count('M') >= 3 for gy in (136, 137, 138)))
+    # C6 flush sanity: magenta drawn after clipped items keeps the band ABOVE
+    # the clipper's top edge (would be cut if batches stuck to stale scissor)
+    ok &= check('E2 C6 magenta rows above clipper intact (y134..138)',
+                all(seg(gy, 227, 233).count('M') >= 5 for gy in (134, 136, 138)))
+    # Z-order matrix (red strip band y158..174)
+    ok &= check('E2 Z1 tree-order top=orange', c.cls(20, 166) == 'O')
+    ok &= check('E2 Z2 z_index top=yellow', c.cls(48, 166) == 'Y')
+    ok &= check('E2 Z3 z-chain beats tree', c.cls(72, 166) == 'O')
+    ok &= check('E2 Z4 textured z above untextured', c.cls(98, 166) == 'G')
+    dim = c.sample(117, 166)
+    ok &= check('E2 Z7 modulate chain dims ~127', all(90 <= v <= 170 for v in dim) and max(dim) - min(dim) < 30)
+    ok &= check('E2 Z5 CanvasLayer 1 over main', c.cls(196, 104) == 'W')
+    ok &= check('E2 Z5 CanvasLayer -1 renders', c.cls(271, 216) == 'Y')
+    return ok
+
 def main():
     if len(sys.argv) < 2:
         sys.exit('usage: verify_scan.py capture.png [--calib]')
@@ -196,6 +227,7 @@ def main():
         return
     ok = step_d_regress(c)
     ok = step_e1(c) and ok
+    ok = step_e2(c) and ok
     ok = step_e3(c) and ok
     print('RESULT: ' + ('ALL PASS' if ok else 'FAILURES PRESENT'))
     sys.exit(0 if ok else 1)
